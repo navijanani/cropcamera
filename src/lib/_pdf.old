@@ -1,0 +1,81 @@
+import { PDFDocument } from "pdf-lib"
+
+import { warpToJpeg } from "@/lib/cv"
+import { outputSize } from "@/lib/geometry"
+import { useStore } from "@/lib/store"
+
+const MAX_SIDE = 4096
+const PAGES: Record<string, [number, number]> = {
+  A4: [595.28, 841.89],
+  Letter: [612, 792],
+}
+
+export async function exportPdf() {
+  const { image, corners, settings, setNotice } = useStore.getState()
+  if (!image || !corners || !settings) {
+    setNotice("Open an image first")
+    return
+  }
+  setNotice("Exporting…")
+  try {
+    const size = outputSize(corners, settings.aspect, image)
+    const k = Math.min(1, MAX_SIDE / Math.max(size.w, size.h))
+    const outW = Math.max(1, Math.round(size.w * k))
+    const outH = Math.max(1, Math.round(size.h * k))
+
+    const jpeg = await warpToJpeg(
+      image.url,
+      corners,
+      outW,
+      outH,
+      {
+        color: settings.color,
+        brightness: settings.brightness,
+        contrast: settings.contrast,
+      },
+      settings.quality / 100
+    )
+
+    const pdf = await PDFDocument.create()
+    const pic = await pdf.embedJpg(jpeg)
+    const m = settings.margin
+
+    let pageW: number
+    let pageH: number
+    if (settings.pageSize === "Fit to crop") {
+      pageW = outW * 0.75 + m * 2 // 96 dpi → points
+      pageH = outH * 0.75 + m * 2
+    } else {
+      ;[pageW, pageH] = PAGES[settings.pageSize]
+      const landscape =
+        settings.orientation === "Auto"
+          ? outW >= outH
+          : settings.orientation === "Landscape"
+      if (landscape !== pageW > pageH) [pageW, pageH] = [pageH, pageW]
+    }
+
+    const page = pdf.addPage([pageW, pageH])
+    const fit = Math.min((pageW - m * 2) / outW, (pageH - m * 2) / outH)
+    const dw = outW * fit
+    const dh = outH * fit
+    page.drawImage(pic, {
+      x: (pageW - dw) / 2,
+      y: (pageH - dh) / 2,
+      width: dw,
+      height: dh,
+    })
+
+    const bytes = await pdf.save()
+    const url = URL.createObjectURL(
+      new Blob([bytes as BlobPart], { type: "application/pdf" })
+    )
+    const a = document.createElement("a")
+    a.href = url
+    a.download = `${image.name.replace(/\.[^.]+$/, "")}-cropped.pdf`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 10_000)
+    setNotice("PDF saved")
+  } catch (err) {
+    setNotice(err instanceof Error ? err.message : "Export failed")
+  }
+}
