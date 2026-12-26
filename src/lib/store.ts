@@ -13,17 +13,8 @@ export type View = { x: number; y: number; scale: number }
 
 export type Settings = {
   mode: string
-  format: string
-  aspect: string
   guides: boolean
   grid: boolean
-  color: string
-  brightness: number
-  contrast: number
-  pageSize: string
-  orientation: string
-  margin: number
-  quality: number
 }
 
 type State = {

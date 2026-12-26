@@ -20,6 +20,8 @@
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.0",
     "dialkit": "^2.0.2",
+    "fflate": "^0.8.4",
+    "heic-to": "^1.6.7",
     "lucide-react": "^1.61.0",
     "motion": "^14.6.0",
     "pdf-lib": "^1.17.1",

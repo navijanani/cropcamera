@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
-import { ChevronDown, Download, FolderOpen } from "lucide-react"
+import { Check, ChevronDown, Download, ImagePlus, X } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
-import { exportOutput } from "@/lib/export"
-import { loadImageFile, pickFile } from "@/lib/files"
-import { useStore } from "@/lib/store"
-import { fitView } from "@/lib/view"
+import { cancelCrop, commitCrop } from "@/lib/crop"
+import { exportProject } from "@/lib/export"
+import { addImagesAndCrop } from "@/lib/ingest"
+import { pickFiles, readImages } from "@/lib/files"
+import { findItem, useProject } from "@/lib/project"
 
-const FORMATS = [
+const FORMATS: { id: "PDF" | "PNG" | "JPG"; hint: string }[] = [
   { id: "PDF", hint: "Document" },
   { id: "PNG", hint: "Lossless" },
   { id: "JPG", hint: "Smaller file" },
@@ -23,7 +24,8 @@ function Kbd({ children }: { children: React.ReactNode }) {
 }
 
 function ExportMenu({ disabled }: { disabled: boolean }) {
-  const format = useStore((s) => s.settings?.format ?? "PDF")
+  const format = useProject((s) => s.exportSettings.format)
+  const pageCount = useProject((s) => s.pages.length)
   const [open, setOpen] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
@@ -51,7 +53,7 @@ function ExportMenu({ disabled }: { disabled: boolean }) {
         size="sm"
         disabled={disabled}
         className="rounded-r-none"
-        onClick={() => void exportOutput()}
+        onClick={() => void exportProject()}
       >
         <Download />
         Export {format}
@@ -90,10 +92,12 @@ function ExportMenu({ disabled }: { disabled: boolean }) {
                 className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-sm outline-none hover:bg-white/[0.06] focus-visible:bg-white/[0.06]"
                 onClick={() => {
                   setOpen(false)
-                  void exportOutput(f.id)
+                  void exportProject(f.id)
                 }}
               >
-                <span>Export as {f.id}</span>
+                <span>
+                  {pageCount > 1 ? `All pages as ${f.id}` : `Export as ${f.id}`}
+                </span>
                 <span className="text-xs text-muted-foreground">{f.hint}</span>
               </button>
             ))}
@@ -104,19 +108,17 @@ function ExportMenu({ disabled }: { disabled: boolean }) {
   )
 }
 
-export function Navbar({
-  stageRef,
-}: {
-  stageRef: React.RefObject<HTMLDivElement | null>
-}) {
-  const image = useStore((s) => s.image)
+export async function addImagesFromPicker() {
+  const files = await pickFiles()
+  if (files.length) void addImagesAndCrop(await readImages(files))
+}
 
-  const open = async () => {
-    const file = await pickFile()
-    if (file && (await loadImageFile(file)) && stageRef.current) {
-      fitView(stageRef.current)
-    }
-  }
+export function Navbar() {
+  const mode = useProject((s) => s.mode)
+  const hasItems = useProject((s) => s.pages.some((p) => p.items.length))
+  const cropName = useProject(
+    (s) => findItem(s.pages, s.cropItemId)?.src.name ?? ""
+  )
 
   return (
     <header className="relative z-[10000] flex h-12 shrink-0 items-center justify-between border-b border-white/[0.07] bg-[oklch(0.14_0.004_270)] px-4">
@@ -130,24 +132,45 @@ export function Navbar({
         <span className="text-sm font-semibold tracking-tight">
           Crop Camera
         </span>
-        {image && (
+        {mode === "crop" && (
           <>
             <span className="text-white/20 select-none">/</span>
             <span className="truncate text-sm text-muted-foreground">
-              {image.name}
+              Crop · {cropName}
             </span>
           </>
         )}
       </div>
 
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" onClick={() => void open()}>
-          <FolderOpen />
-          Open
-          <Kbd>⌘O</Kbd>
-        </Button>
-        <ExportMenu disabled={!image} />
-      </div>
+      {mode === "crop" ? (
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={cancelCrop}>
+            <X />
+            Cancel
+            <Kbd>Esc</Kbd>
+          </Button>
+          <Button size="sm" onClick={commitCrop}>
+            <Check />
+            Done
+            <kbd className="rounded border border-black/15 px-1 py-px font-mono text-[10px] opacity-60">
+              ⏎
+            </kbd>
+          </Button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => void addImagesFromPicker()}
+          >
+            <ImagePlus />
+            Add images
+            <Kbd>⌘O</Kbd>
+          </Button>
+          <ExportMenu disabled={!hasItems} />
+        </div>
+      )}
     </header>
   )
 }

@@ -13,6 +13,59 @@ function orderCorners(pts) {
 }
 
 /** Finds the largest convex 4-point contour (a document). Returns corners or null. */
+function quadFromContour(cv, c, total) {
+  const hull = new cv.Mat()
+  const approx = new cv.Mat()
+  try {
+    cv.convexHull(c, hull, false, true)
+    const area = cv.contourArea(hull)
+    if (area < total * 0.08 || area > total * 0.97) return null
+    const peri = cv.arcLength(hull, true)
+    // Rounded corners (ID cards!) need a looser tolerance to reach 4 points.
+    for (const eps of [0.01, 0.02, 0.03, 0.045, 0.06, 0.08]) {
+      cv.approxPolyDP(hull, approx, eps * peri, true)
+      if (approx.rows === 4) {
+        const d = approx.data32S
+        return { area, pts: [0, 1, 2, 3].map((k) => ({ x: d[k * 2], y: d[k * 2 + 1] })) }
+      }
+      if (approx.rows < 4) break
+    }
+    // Fall back to the tightest rotated rectangle when the shape is rect-like.
+    const rect = cv.minAreaRect(hull)
+    const rectArea = rect.size.width * rect.size.height
+    if (rectArea > 0 && area / rectArea > 0.85) {
+      const v = cv.RotatedRect.points(rect)
+      return { area, pts: v.map((q) => ({ x: Math.round(q.x), y: Math.round(q.y) })) }
+    }
+    return null
+  } finally {
+    hull.delete()
+    approx.delete()
+  }
+}
+
+function findBestQuad(cv, binary, total) {
+  const contours = new cv.MatVector()
+  const hier = new cv.Mat()
+  let best = null
+  try {
+    cv.findContours(binary, contours, hier, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE)
+    for (let i = 0; i < contours.size(); i++) {
+      const c = contours.get(i)
+      const area = cv.contourArea(c)
+      if (area > total * 0.08 && (!best || area > best.area * 0.6)) {
+        const q = quadFromContour(cv, c, total)
+        if (q && (!best || q.area > best.area)) best = q
+      }
+      c.delete()
+    }
+  } finally {
+    contours.delete()
+    hier.delete()
+  }
+  return best
+}
+
 function detectCorners(cv, imageData) {
   const mats = []
   const track = (m) => (mats.push(m), m)
@@ -28,40 +81,76 @@ function detectCorners(cv, imageData) {
       0,
       cv.INTER_AREA
     )
+    const total = small.cols * small.rows
     const gray = track(new cv.Mat())
     cv.cvtColor(small, gray, cv.COLOR_RGBA2GRAY)
     cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0)
-    const edges = track(new cv.Mat())
-    cv.Canny(gray, edges, 50, 150)
+
+    // Colour contrast catches cards whose brightness matches the table.
+    const rgb = track(new cv.Mat())
+    cv.cvtColor(small, rgb, cv.COLOR_RGBA2RGB)
+    const lab = track(new cv.Mat())
+    cv.cvtColor(rgb, lab, cv.COLOR_RGB2Lab)
+    cv.GaussianBlur(lab, lab, new cv.Size(5, 5), 0)
+
     const kernel = track(cv.Mat.ones(3, 3, cv.CV_8U))
-    cv.dilate(edges, edges, kernel)
+    const close = track(cv.Mat.ones(7, 7, cv.CV_8U))
+    const maps = []
 
-    const contours = track(new cv.MatVector())
-    const hier = track(new cv.Mat())
-    cv.findContours(edges, contours, hier, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE)
+    const edgeMap = (img, lo, hi) => {
+      const e = track(new cv.Mat())
+      cv.Canny(img, e, lo, hi)
+      cv.dilate(e, e, kernel)
+      cv.morphologyEx(e, e, cv.MORPH_CLOSE, close)
+      return e
+    }
 
-    const total = small.cols * small.rows
-    let best = null
-    let bestArea = 0
-    for (let i = 0; i < contours.size(); i++) {
-      const c = contours.get(i)
-      const area = cv.contourArea(c)
-      if (area > total * 0.1 && area < total * 0.98 && area > bestArea) {
-        const approx = new cv.Mat()
-        cv.approxPolyDP(c, approx, 0.02 * cv.arcLength(c, true), true)
-        if (approx.rows === 4 && cv.isContourConvex(approx)) {
-          const d = approx.data32S
-          best = [0, 1, 2, 3].map((k) => ({
-            x: d[k * 2] / scale,
-            y: d[k * 2 + 1] / scale,
-          }))
-          bestArea = area
-        }
-        approx.delete()
+    // 1. Median-adaptive Canny on brightness.
+    const med = (() => {
+      const d = gray.data
+      const hist = new Array(256).fill(0)
+      for (let i = 0; i < d.length; i++) hist[d[i]]++
+      let acc = 0
+      for (let v = 0; v < 256; v++) {
+        acc += hist[v]
+        if (acc >= d.length / 2) return v
       }
+      return 128
+    })()
+    maps.push(edgeMap(gray, Math.max(10, 0.5 * med), Math.max(30, 1.2 * med)))
+    // 2. Fixed thresholds (the original behaviour) and a sensitive pass.
+    maps.push(edgeMap(gray, 50, 150))
+    maps.push(edgeMap(gray, 15, 45))
+    // 3. Colour edges: Canny on the a/b channels.
+    const ch = track(new cv.MatVector())
+    cv.split(lab, ch)
+    for (const k of [1, 2]) {
+      const c = ch.get(k)
+      maps.push(edgeMap(c, 10, 30))
       c.delete()
     }
-    return best ? orderCorners(best) : null
+    // 4. Otsu foreground/background split, both polarities.
+    const otsu = track(new cv.Mat())
+    cv.threshold(gray, otsu, 0, 255, cv.THRESH_BINARY + cv.THRESH_OTSU)
+    cv.morphologyEx(otsu, otsu, cv.MORPH_OPEN, kernel)
+    cv.morphologyEx(otsu, otsu, cv.MORPH_CLOSE, close)
+    maps.push(otsu)
+    const inv = track(new cv.Mat())
+    cv.bitwise_not(otsu, inv)
+    maps.push(inv)
+
+    let best = null
+    for (const m of maps) {
+      const q = findBestQuad(cv, m, total)
+      // Passes are ordered by reliability: the first plausible result wins.
+      if (q && q.area < total * 0.92) {
+        best = q
+        break
+      }
+    }
+    return best
+      ? orderCorners(best.pts.map((p) => ({ x: p.x / scale, y: p.y / scale })))
+      : null
   } finally {
     mats.forEach((m) => m.delete())
   }

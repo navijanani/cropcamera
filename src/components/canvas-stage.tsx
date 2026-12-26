@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react"
-import { ImagePlus } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 
 import { CropOverlay } from "@/components/crop-overlay"
-import { loadImageFile, pickFile } from "@/lib/files"
 import { useStore } from "@/lib/store"
-import { fitView, zoomAt } from "@/lib/view"
+import { zoomAt } from "@/lib/view"
 import { cn } from "@/lib/utils"
 
+/** Zoomable, pannable view of one source photo with the crop handles on it. */
 export function CanvasStage({
   stageRef,
 }: {
@@ -17,20 +16,9 @@ export function CanvasStage({
   const setView = useStore((s) => s.setView)
   const showGrid = useStore((s) => s.settings?.grid ?? true)
 
-  const [dragOver, setDragOver] = useState(false)
   const [panning, setPanning] = useState(false)
   const pan = useRef<{ x: number; y: number; vx: number; vy: number } | null>(
     null
-  )
-
-  const open = useCallback(
-    async (file: File | null) => {
-      if (!file) return
-      if ((await loadImageFile(file)) && stageRef.current) {
-        fitView(stageRef.current)
-      }
-    },
-    [stageRef]
   )
 
   // Wheel: pinch / ⌘ / ctrl zooms toward the cursor, plain scroll pans.
@@ -82,7 +70,7 @@ export function CanvasStage({
       ref={stageRef}
       className={cn(
         "relative h-full w-full touch-none overflow-hidden bg-[oklch(0.12_0.004_270)] select-none",
-        image && (panning ? "cursor-grabbing" : "cursor-grab")
+        panning ? "cursor-grabbing" : "cursor-grab"
       )}
       style={
         showGrid
@@ -93,16 +81,6 @@ export function CanvasStage({
             }
           : undefined
       }
-      onDragOver={(e) => {
-        e.preventDefault()
-        setDragOver(true)
-      }}
-      onDragLeave={() => setDragOver(false)}
-      onDrop={(e) => {
-        e.preventDefault()
-        setDragOver(false)
-        void open(e.dataTransfer.files[0] ?? null)
-      }}
       onPointerDown={(e) => {
         if (!image || e.button > 1) return
         e.currentTarget.setPointerCapture(e.pointerId)
@@ -123,7 +101,7 @@ export function CanvasStage({
         setPanning(false)
       }}
     >
-      {image ? (
+      {image && (
         <div
           className="absolute top-0 left-0 origin-top-left will-change-transform"
           style={{
@@ -140,30 +118,6 @@ export function CanvasStage({
           />
           <CropOverlay />
         </div>
-      ) : (
-        <button
-          type="button"
-          onClick={async () => void open(await pickFile())}
-          className={cn(
-            "absolute top-1/2 left-1/2 flex w-80 -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-3 rounded-2xl border border-dashed border-white/10 px-8 py-10 text-center transition-colors duration-150 outline-none hover:border-white/20 hover:bg-white/[0.02] focus-visible:border-white/30",
-            dragOver && "border-white/40 bg-white/[0.04]"
-          )}
-        >
-          <span className="flex size-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.03] text-muted-foreground">
-            <ImagePlus className="size-4" />
-          </span>
-          <span className="text-sm font-medium">Drop an image to start</span>
-          <span className="text-xs text-muted-foreground">
-            or press{" "}
-            <kbd className="rounded border border-white/10 px-1 py-0.5 font-mono text-[10px]">
-              ⌘O
-            </kbd>{" "}
-            to browse
-          </span>
-        </button>
-      )}
-      {image && dragOver && (
-        <div className="pointer-events-none absolute inset-3 rounded-2xl border border-dashed border-white/40 bg-white/[0.03]" />
       )}
     </div>
   )
