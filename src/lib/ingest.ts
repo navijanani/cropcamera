@@ -1,4 +1,5 @@
-import { detectCorners } from "@/lib/cv"
+import { detectCorners, detectDocuments } from "@/lib/cv"
+import type { Quad } from "@/lib/geometry"
 import { cropRatio, useProject, type Src } from "@/lib/project"
 import { useStore } from "@/lib/store"
 
@@ -20,27 +21,39 @@ export async function addImagesAndCrop(srcs: Src[]) {
   if (!useProject.getState().settings.autoCropOnAdd) return
   const notice = useStore.getState().setNotice
   let found = 0
+  let extra = 0
+  const ok = (q: Quad, src: Src) =>
+    area(q) > src.width * src.height * 0.03 && isFinite(cropRatio(q, src))
   for (const [k, id] of ids.entries()) {
     const src = srcs[k]
     notice(`Detecting edges… ${k + 1}/${ids.length}`)
     try {
-      const corners = await detectCorners(src.url)
-      // Ignore tiny or degenerate detections.
-      if (
-        corners &&
-        area(corners) > src.width * src.height * 0.12 &&
-        isFinite(cropRatio(corners, src))
-      ) {
-        useProject.getState().setCrop(id, corners)
+      const docs = (await detectDocuments(src.url)).filter((q) => ok(q, src))
+      if (docs.length > 1) {
+        // One photo with several documents (e.g. both sides of a card).
+        useProject.getState().setCrop(id, docs[0])
+        for (const q of docs.slice(1)) {
+          const [nid] = useProject.getState().addImages([src])
+          useProject.getState().setCrop(nid, q)
+          extra++
+        }
         found++
+      } else {
+        const corners = await detectCorners(src.url)
+        if (corners && area(corners) > src.width * src.height * 0.12) {
+          useProject.getState().setCrop(id, corners)
+          found++
+        }
       }
     } catch {
       /* leave the photo uncropped */
     }
   }
   notice(
-    found === ids.length
-      ? null
-      : `Cropped ${found} of ${ids.length} — double-click an image to adjust`
+    extra
+      ? `Found ${extra + 1 + (ids.length - 1)} documents — double-click one to adjust`
+      : found === ids.length
+        ? null
+        : `Cropped ${found} of ${ids.length} — double-click an image to adjust`
   )
 }

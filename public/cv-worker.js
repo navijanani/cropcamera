@@ -13,13 +13,13 @@ function orderCorners(pts) {
 }
 
 /** Finds the largest convex 4-point contour (a document). Returns corners or null. */
-function quadFromContour(cv, c, total) {
+function quadFromContour(cv, c, total, minFrac) {
   const hull = new cv.Mat()
   const approx = new cv.Mat()
   try {
     cv.convexHull(c, hull, false, true)
     const area = cv.contourArea(hull)
-    if (area < total * 0.08 || area > total * 0.97) return null
+    if (area < total * minFrac || area > total * 0.97) return null
     const peri = cv.arcLength(hull, true)
     // Rounded corners (ID cards!) need a looser tolerance to reach 4 points.
     for (const eps of [0.01, 0.02, 0.03, 0.045, 0.06, 0.08]) {
@@ -44,18 +44,17 @@ function quadFromContour(cv, c, total) {
   }
 }
 
-function findBestQuad(cv, binary, total) {
+function findQuads(cv, binary, total, minFrac) {
   const contours = new cv.MatVector()
   const hier = new cv.Mat()
-  let best = null
+  const out = []
   try {
     cv.findContours(binary, contours, hier, cv.RETR_LIST, cv.CHAIN_APPROX_SIMPLE)
     for (let i = 0; i < contours.size(); i++) {
       const c = contours.get(i)
-      const area = cv.contourArea(c)
-      if (area > total * 0.08 && (!best || area > best.area * 0.6)) {
-        const q = quadFromContour(cv, c, total)
-        if (q && (!best || q.area > best.area)) best = q
+      if (cv.contourArea(c) > total * minFrac) {
+        const q = quadFromContour(cv, c, total, minFrac)
+        if (q) out.push(q)
       }
       c.delete()
     }
@@ -63,10 +62,10 @@ function findBestQuad(cv, binary, total) {
     contours.delete()
     hier.delete()
   }
-  return best
+  return out
 }
 
-function detectCorners(cv, imageData) {
+function detectPasses(cv, imageData, minFrac) {
   const mats = []
   const track = (m) => (mats.push(m), m)
   try {
@@ -139,21 +138,87 @@ function detectCorners(cv, imageData) {
     cv.bitwise_not(otsu, inv)
     maps.push(inv)
 
-    let best = null
-    for (const m of maps) {
-      const q = findBestQuad(cv, m, total)
-      // Passes are ordered by reliability: the first plausible result wins.
-      if (q && q.area < total * 0.92) {
-        best = q
-        break
-      }
+    return {
+      scale,
+      total,
+      passes: maps.map((m) => findQuads(cv, m, total, minFrac)),
     }
-    return best
-      ? orderCorners(best.pts.map((p) => ({ x: p.x / scale, y: p.y / scale })))
-      : null
   } finally {
     mats.forEach((m) => m.delete())
   }
+}
+
+const toCorners = (q, scale) =>
+  orderCorners(q.pts.map((p) => ({ x: p.x / scale, y: p.y / scale })))
+
+function detectCorners(cv, imageData) {
+  const { scale, total, passes } = detectPasses(cv, imageData, 0.08)
+  for (const quads of passes) {
+    // Passes are ordered by reliability: the first plausible result wins.
+    const best = quads
+      .filter((q) => q.area < total * 0.92)
+      .sort((a, b) => b.area - a.area)[0]
+    if (best) return toCorners(best, scale)
+  }
+  return null
+}
+
+const bbox = (pts) => {
+  const xs = pts.map((p) => p.x)
+  const ys = pts.map((p) => p.y)
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]
+}
+const inter = (a, b) => {
+  const w = Math.min(a[2], b[2]) - Math.max(a[0], b[0])
+  const h = Math.min(a[3], b[3]) - Math.max(a[1], b[1])
+  return w > 0 && h > 0 ? w * h : 0
+}
+const boxArea = (a) => (a[2] - a[0]) * (a[3] - a[1])
+
+/** Finds every separate document in a photo (e.g. both sides of a card). */
+function detectMany(cv, imageData) {
+  const { scale, total, passes } = detectPasses(cv, imageData, 0.04)
+  const all = passes.flat().filter((q) => q.area < total * 0.92)
+  all.forEach((q) => (q.box = bbox(q.pts)))
+  all.sort((a, b) => b.area - a.area)
+
+  // Merge duplicates found by different passes.
+  const uniq = []
+  for (const q of all) {
+    const dup = uniq.some(
+      (u) => inter(u.box, q.box) / Math.min(boxArea(u.box), boxArea(q.box)) > 0.7
+    )
+    if (!dup) uniq.push(q)
+  }
+  // A big region that holds two or more similar-sized regions is a table,
+  // not a document: keep the regions inside it instead.
+  const inside = (c, p) => inter(c.box, p.box) / boxArea(c.box) > 0.8
+  const drop = new Set()
+  for (const p of uniq) {
+    const kids = uniq.filter((c) => c !== p && c.area < p.area && inside(c, p))
+    const big = kids.filter((c) => c.area > p.area * 0.15)
+    if (big.length >= 2) {
+      const hi = Math.max(...big.map((c) => c.area))
+      const lo = Math.min(...big.map((c) => c.area))
+      if (hi / lo < 2.5) drop.add(p)
+    }
+  }
+  let docs = uniq.filter((q) => !drop.has(q))
+  // Anything nested inside another kept region is a photo or a barcode.
+  docs = docs.filter(
+    (c) => !docs.some((p) => p !== c && p.area > c.area && inside(c, p))
+  )
+  // Ignore specks much smaller than the main document.
+  const top = Math.max(0, ...docs.map((q) => q.area))
+  docs = docs.filter((q) => q.area > top * 0.3).slice(0, 12)
+  // Reading order: top-to-bottom rows, then left-to-right.
+  const rowH = Math.max(1, ...docs.map((q) => q.box[3] - q.box[1])) * 0.5
+  docs.sort(
+    (a, b) =>
+      Math.round(a.box[1] / rowH) - Math.round(b.box[1] / rowH) ||
+      a.box[0] - b.box[0]
+  )
+  return docs.map((q) => toCorners(q, scale))
 }
 
 /** Perspective-warps to outW x outH and applies enhancement. Returns RGBA pixels. */
@@ -211,7 +276,7 @@ function warpImage(cv, imageData, corners, outW, outH, opts) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { detectCorners, warpImage, orderCorners }
+  module.exports = { detectCorners, detectMany, warpImage, orderCorners }
 }
 
 if (typeof importScripts === "function") {
@@ -241,6 +306,10 @@ if (typeof importScripts === "function") {
         const corners = detectCorners(cv, toImageData(bitmap))
         bitmap.close()
         postMessage({ id, ok: true, corners })
+      } else if (type === "detectMany") {
+        const docs = detectMany(cv, toImageData(bitmap))
+        bitmap.close()
+        postMessage({ id, ok: true, docs })
       } else if (type === "warp") {
         const { corners, outW, outH, opts, quality, mime } = e.data
         const r = warpImage(cv, toImageData(bitmap), corners, outW, outH, opts)

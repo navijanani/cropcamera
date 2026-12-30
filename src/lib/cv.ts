@@ -5,6 +5,7 @@ type Reply = {
   ok: boolean
   error?: string
   corners?: Quad | null
+  docs?: Quad[]
   buffer?: ArrayBuffer
 }
 
@@ -60,6 +61,13 @@ export async function detectCorners(url: string): Promise<Quad | null> {
   const bitmap = await bitmapOf(url)
   const r = await call({ type: "detect", bitmap }, [bitmap])
   return r.corners ?? null
+}
+
+/** Every separate document in the photo, in reading order. */
+export async function detectDocuments(url: string): Promise<Quad[]> {
+  const bitmap = await bitmapOf(url)
+  const r = await call({ type: "detectMany", bitmap }, [bitmap])
+  return r.docs ?? []
 }
 
 export async function warpToImage(
