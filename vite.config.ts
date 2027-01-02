@@ -3,14 +3,12 @@ import tailwindcss from "@tailwindcss/vite"
 import react from "@vitejs/plugin-react"
 import { defineConfig } from "vite"
 
-// Social crawlers need an absolute og:image URL. Set SITE_URL yourself, or
-// let Vercel's production domain fill it in. Empty locally (relative URL).
-const siteUrl = (
-  process.env.SITE_URL ??
-  (process.env.VERCEL_PROJECT_PRODUCTION_URL
-    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
-    : "")
-).replace(/\/$/, "")
+// Social crawlers and canonical/og:url need absolute URLs. Set SITE_URL to
+// override; otherwise the live domain is used.
+const siteUrl = (process.env.SITE_URL ?? "https://cc.navijanani.dev").replace(
+  /\/$/,
+  ""
+)
 
 // https://vite.dev/config/
 export default defineConfig({

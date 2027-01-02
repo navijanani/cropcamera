@@ -111,6 +111,7 @@ export function App() {
 
   return (
     <div className="fixed inset-0 flex flex-col">
+      <h1 className="sr-only">Crop Camera: straighten photos and export PDF</h1>
       <Navbar />
       <main className="relative min-h-0 flex-1">
         {mode === "crop" ? (

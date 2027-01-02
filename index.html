@@ -9,12 +9,17 @@
       content="Perspective-crop photos of documents with automatic edge detection, then export a clean PDF, PNG or JPG. Free, private, and runs entirely in your browser."
     />
     <meta name="theme-color" content="#0f0f14" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="__SITE_URL__/" />
 
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="manifest" href="/site.webmanifest" />
 
     <meta property="og:type" content="website" />
+    <meta property="og:url" content="__SITE_URL__/" />
+    <meta property="og:locale" content="en_US" />
     <meta property="og:site_name" content="Crop Camera" />
     <meta
       property="og:title"
@@ -42,9 +47,36 @@
       content="Perspective crop with auto edge detection. Export PDF, PNG or JPG. Private, runs in your browser."
     />
     <meta name="twitter:image" content="__SITE_URL__/og-image.png" />
+    <meta
+      name="twitter:image:alt"
+      content="A tilted document photo with four crop handles being straightened"
+    />
+    <!-- Add <meta name="twitter:site" content="@yourhandle" /> once you have one. -->
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Crop Camera",
+        "url": "__SITE_URL__/",
+        "description": "Perspective-crop photos of documents with automatic edge detection, arrange them on pages, and export PDF, PNG or JPG. Free, private, and runs entirely in your browser.",
+        "applicationCategory": "UtilitiesApplication",
+        "operatingSystem": "Any (web browser)",
+        "browserRequirements": "Requires JavaScript",
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "image": "__SITE_URL__/og-image.png"
+      }
+    </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <!-- Shown to crawlers and before the app loads; replaced on start. -->
+      <h1>Crop Camera: straighten photos and export PDF</h1>
+      <p>
+        Perspective-crop photos of documents, arrange several on one page, and
+        export PDF, PNG or JPG. Private: everything runs in your browser.
+      </p>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
